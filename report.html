@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Diff strategy analysis: prose reflow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f1117;--surface:#161b22;--surface2:#21262d;--border:#30363d;
+  --text:#e6edf3;--muted:#8b949e;--accent:#58a6ff;
+  --add-bg:#0d2618;--add-fg:#3fb950;--add-border:#238636;
+  --del-bg:#2d1014;--del-fg:#f85149;--del-border:#da3633;
+  --hunk-fg:#79c0ff;--ins-mark:#f0a84b;
+}
+body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;font-size:15px;line-height:1.6;padding:0}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+
+.page{max-width:1400px;margin:0 auto;padding:48px 32px}
+
+/* Hero */
+.hero{margin-bottom:56px}
+.hero h1{font-size:2rem;font-weight:700;letter-spacing:-.02em;margin-bottom:8px}
+.hero p{color:var(--muted);font-size:1.05rem;max-width:640px}
+
+/* Section */
+.section{margin-bottom:64px}
+.section-title{font-size:1.25rem;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:10px}
+.section-title .badge{font-size:.7rem;font-weight:600;padding:2px 8px;border-radius:99px;text-transform:uppercase;letter-spacing:.06em}
+.badge-same{background:#1c2a1c;color:#3fb950;border:1px solid #238636}
+.badge-better{background:#1c1f3a;color:#79c0ff;border:1px solid #388bfd}
+.badge-best{background:#2d1f6e;color:#d2a8ff;border:1px solid #8957e5}
+.section-desc{color:var(--muted);margin-bottom:20px;max-width:780px}
+
+/* Side by side */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:900px){.compare{grid-template-columns:1fr}}
+
+/* Terminal window */
+.term{border-radius:10px;overflow:hidden;border:1px solid var(--border);background:#0d1117}
+.term-bar{background:#21262d;padding:10px 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
+.term-dots{display:flex;gap:6px}
+.term-dot{width:12px;height:12px;border-radius:50%}
+.dot-r{background:#ff5f57}.dot-y{background:#febc2e}.dot-g{background:#28c840}
+.term-title{color:var(--muted);font-size:.75rem;font-family:'JetBrains Mono',monospace;margin-left:4px;flex:1;text-align:center}
+.term-label{font-size:.7rem;font-weight:600;padding:2px 8px;border-radius:4px;text-transform:uppercase;letter-spacing:.05em}
+.label-clean{background:#0d2618;color:#3fb950;border:1px solid #238636}
+.label-noisy{background:#2d1014;color:#f85149;border:1px solid #da3633}
+.term-body{padding:0;overflow-x:auto;max-height:520px;overflow-y:auto}
+.term-body pre{font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.5;padding:14px 16px;white-space:pre;background:transparent}
+
+/* Diff line colouring applied by JS */
+.dl-add{background:var(--add-bg);color:var(--add-fg)}
+.dl-del{background:var(--del-bg);color:var(--del-fg)}
+.dl-hunk{color:var(--hunk-fg)}
+.dl-ctx{color:var(--text)}
+.ins-mark{background:#3d2000;color:#f0a84b;border-radius:2px;padding:0 1px}
+
+/* Stats bar */
+.stats{display:flex;gap:24px;margin-bottom:18px;padding:14px 18px;background:var(--surface);border:1px solid var(--border);border-radius:8px;flex-wrap:wrap}
+.stat{display:flex;flex-direction:column;gap:2px}
+.stat-label{font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+.stat-value{font-size:1.1rem;font-weight:600;font-family:'JetBrains Mono',monospace}
+.stat-add{color:#3fb950}.stat-del{color:#f85149}.stat-neu{color:var(--accent)}
+
+/* Finding callout */
+.finding{margin-top:16px;padding:14px 18px;background:#161b22;border-left:3px solid var(--accent);border-radius:0 6px 6px 0;font-size:.9rem;color:var(--muted)}
+.finding strong{color:var(--text)}
+
+/* Summary table */
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th{text-align:left;padding:10px 14px;color:var(--muted);font-weight:500;border-bottom:2px solid var(--border);font-size:.8rem;text-transform:uppercase;letter-spacing:.06em}
+td{padding:10px 14px;border-bottom:1px solid var(--border);vertical-align:top}
+tr:last-child td{border-bottom:none}
+.td-strategy{font-family:'JetBrains Mono',monospace;font-size:.85rem;color:var(--accent)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.72rem;font-weight:600}
+.pill-green{background:#0d2618;color:#3fb950;border:1px solid #238636}
+.pill-yellow{background:#2d2200;color:#d29922;border:1px solid #9e6a03}
+.pill-red{background:#2d1014;color:#f85149;border:1px solid #da3633}
+.pill-purple{background:#1f1535;color:#d2a8ff;border:1px solid #8957e5}
+
+/* Note box */
+.note{padding:14px 18px;background:#1c1f3a;border:1px solid #388bfd33;border-radius:8px;font-size:.88rem;color:var(--muted);margin-top:12px}
+.note strong{color:#79c0ff}
+
+/* Delta containers */
+.delta-body{padding:0;overflow-x:auto;max-height:540px;overflow-y:auto;background:#0d1117}
+.delta-body span{font-family:'JetBrains Mono',monospace!important;font-size:12.5px!important;line-height:1.5!important}
+</style>
+</head>
+<body>
+<div class="page">
+
+<div class="hero">
+  <h1>Diff strategy analysis: line churn vs. word-level changes</h1>
+  <p>Five identical insertions applied to two bases — original long-line prose and 80-char-reflowed prose — to measure how well each diff tool surfaces signal vs. noise. Repo: <a href="https://github.com/raulk/spec-reflow-lab">raulk/spec-reflow-lab</a></p>
+</div>
+
+<!-- Setup -->
+<div class="section">
+  <div class="section-title">Setup</div>
+  <div class="section-desc">Three pull requests against the same spec files. PRs #2 and #3 make the <em>identical five insertions</em> — only the base text format differs.</div>
+  <div class="stats">
+    <div class="stat"><span class="stat-label">PR #1 · marco/spec-fmt</span><span class="stat-value stat-neu">+173 / −27</span></div>
+    <div class="stat"><span class="stat-label">PR #2 · word-changes (long-line base)</span><span class="stat-value"><span class="stat-add">+5</span> / <span class="stat-del">−5</span></span></div>
+    <div class="stat"><span class="stat-label">PR #3 · word-changes-on-reflow (80-char base)</span><span class="stat-value"><span class="stat-add">+40</span> / <span class="stat-del">−36</span></span></div>
+  </div>
+  <div class="section-desc" style="margin-top:12px">The five insertions use <code style="background:#21262d;padding:1px 5px;border-radius:3px;font-family:'JetBrains Mono',monospace;font-size:.85em">++marked text++</code> notation and are placed mid-sentence, far from any line boundary:</div>
+  <table style="margin-top:14px">
+    <thead><tr><th>#</th><th>Location</th><th>Inserted text</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Intro § 1</td><td><code style="font-family:'JetBrains Mono',monospace;font-size:.85em;color:#f0a84b">++designed from scratch without legacy constraints,++</code></td></tr>
+      <tr><td>2</td><td>Intro § 2</td><td><code style="font-family:'JetBrains Mono',monospace;font-size:.85em;color:#f0a84b">++and inherently more latency-sensitive++</code></td></tr>
+      <tr><td>3</td><td>Intro § 3</td><td><code style="font-family:'JetBrains Mono',monospace;font-size:.85em;color:#f0a84b">++as a non-negotiable design principle,++</code></td></tr>
+      <tr><td>4</td><td>Transport §</td><td><code style="font-family:'JetBrains Mono',monospace;font-size:.85em;color:#f0a84b">++and independently schedulable++</code></td></tr>
+      <tr><td>5</td><td>Peering §</td><td><code style="font-family:'JetBrains Mono',monospace;font-size:.85em;color:#f0a84b">++acting entirely on local information,++</code></td></tr>
+    </tbody>
+  </table>
+  <div class="note" style="margin-top:14px"><strong>Reading the comparisons below:</strong> left panel is PR #2 (long-line base — clean), right panel is PR #3 (reflowed base — noisy). Same five changes in both.</div>
+</div>
+
+<!-- MYERS -->
+<div class="section">
+  <div class="section-title">git diff <span class="badge badge-same">Myers · Patience · Histogram — identical</span></div>
+  <div class="section-desc">All three line-oriented algorithms produce byte-for-byte identical output for prose. Myers is the default LCS algorithm; patience and histogram find unique-line anchors, but there are few stable anchors in reflowed paragraphs. Showing first two hunks (insertions 1–3).</div>
+  <div class="compare">
+    <div class="term">
+      <div class="term-bar"><div class="term-dots"><div class="term-dot dot-r"></div><div class="term-dot dot-y"></div><div class="term-dot dot-g"></div></div><span class="term-title">git diff main..word-changes</span><span class="term-label label-clean">PR #2 — clean</span></div>
+      <div class="term-body"><pre class="diff-hl" data-lang="diff">@@ -1,10 +1,10 @@
+ # ethp2p
+ 
+-ethp2p is a next-generation p2p networking stack purpose-built for Ethereum. Its design principles are vertical integration, mechanical sympathy, zero idle resources, privacy by default, and the conviction that in a time-critical protocol, consistent performance _is_ an essential part of correctness.
++ethp2p is a next-generation p2p networking stack, ++designed from scratch without legacy constraints,++ purpose-built for Ethereum. Its design principles are vertical integration, mechanical sympathy, zero idle resources, privacy by default, and the conviction that in a time-critical protocol, consistent performance _is_ an essential part of correctness.
+ 
+-ethp2p replaces generic sequential store-and-forward propagation with object-specific broadcast. For large objects like execution payloads, we adopt erasure-coded broadcast; for smaller objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data. We replace reactive peering with duty-aware proactive connections, full network awareness, and rapid session resumption. We leverage the full potential of QUIC standards to saturate network links and maximize Ethereum&#x27;s goodput. We thread the fine needle between latency and anonymity to boost network privacy. We grease the critical path per-slot by prioritizing network flows, shaping traffic, and coordinating bandwidth between the consensus and execution layers.
++ethp2p replaces generic sequential store-and-forward propagation with object-specific broadcast. For large objects like execution payloads, we adopt erasure-coded broadcast; for smaller ++and inherently more latency-sensitive++ objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data. We replace reactive peering with duty-aware proactive connections, full network awareness, and rapid session resumption. We leverage the full potential of QUIC standards to saturate network links and maximize Ethereum&#x27;s goodput. We thread the fine needle between latency and anonymity to boost network privacy. We grease the critical path per-slot by prioritizing network flows, shaping traffic, and coordinating bandwidth between the consensus and execution layers.
+ 
+-ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth Recommendations)](https://eips.ethereum.org/EIPS/eip-7870). While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are committed to keeping Ethereum universally accessible everywhere. Frugality and efficiency are our best bet at ensuring that everyone can run an Ethereum node while upholding censorship resistance, openness, privacy, and security. That is the job of the networking layer: making Ethereum a World Computer, and not just a Computer.
++ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth Recommendations)](https://eips.ethereum.org/EIPS/eip-7870). While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are committed, ++as a non-negotiable design principle,++ to keeping Ethereum universally accessible everywhere. Frugality and efficiency are our best bet at ensuring that everyone can run an Ethereum node while upholding censorship resistance, openness, privacy, and security. That is the job of the networking layer: making Ethereum a World Computer, and not just a Computer.
+ 
+ ## Layers
+ 
+@@ -65,7 +65,7 @@ Each layer has a single responsibility, clear interfaces, and the ability to deg
+ 
+ 🌗 Designing.
+ 
+-QUIC (RFC 9000) is the primary transport: native stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S available for ECN-capable paths. We leverage stream prioritization to favor critical-path traffic during congestion. We factor in pacing and flow control signals to load balance traffic across peers more intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces when available. For environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.
++QUIC (RFC 9000) is the primary transport: native ++and independently schedulable++ stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S available for ECN-capable paths. We leverage stream prioritization to favor critical-path traffic during congestion. We factor in pacing and flow control signals to load balance traffic across peers more intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces when available. For environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.
+ 
+ QUIC has a censorship resistance dividend. ethp2p traffic over QUIC with TLS 1.3 and ECH is indistinguishable from ordinary HTTPS: same ports, same handshake, same packet structure. The more our traffic looks like normal internet traffic, the harder it is to censor. This is not just a privacy feature; it is a precondition for operating Ethereum nodes in adversarial network environments.</pre></div>
+    </div>
+    <div class="term">
+      <div class="term-bar"><div class="term-dots"><div class="term-dot dot-r"></div><div class="term-dot dot-y"></div><div class="term-dot dot-g"></div></div><span class="term-title">git diff marco/spec-fmt..word-changes-on-reflow</span><span class="term-label label-noisy">PR #3 — reflow noise</span></div>
+      <div class="term-body"><pre class="diff-hl" data-lang="diff">@@ -1,29 +1,31 @@
+ # ethp2p
+ 
+-ethp2p is a next-generation p2p networking stack purpose-built for Ethereum. Its
+-design principles are vertical integration, mechanical sympathy, zero idle
+-resources, privacy by default, and the conviction that in a time-critical
+-protocol, consistent performance _is_ an essential part of correctness.
++ethp2p is a next-generation p2p networking stack, ++designed from scratch
++without legacy constraints,++ purpose-built for Ethereum. Its design principles
++are vertical integration, mechanical sympathy, zero idle resources, privacy by
++default, and the conviction that in a time-critical protocol, consistent
++performance _is_ an essential part of correctness.
+ 
+ ethp2p replaces generic sequential store-and-forward propagation with
+ object-specific broadcast. For large objects like execution payloads, we adopt
+-erasure-coded broadcast; for smaller objects (e.g. attestations), we design
+-specialized broadcast strategies that leverage the inherent properties of the
+-data. We replace reactive peering with duty-aware proactive connections, full
+-network awareness, and rapid session resumption. We leverage the full potential
+-of QUIC standards to saturate network links and maximize Ethereum&#x27;s goodput. We
+-thread the fine needle between latency and anonymity to boost network privacy.
+-We grease the critical path per-slot by prioritizing network flows, shaping
+-traffic, and coordinating bandwidth between the consensus and execution layers.
++erasure-coded broadcast; for smaller ++and inherently more latency-sensitive++
++objects (e.g. attestations), we design specialized broadcast strategies that
++leverage the inherent properties of the data. We replace reactive peering with
++duty-aware proactive connections, full network awareness, and rapid session
++resumption. We leverage the full potential of QUIC standards to saturate network
++links and maximize Ethereum&#x27;s goodput. We thread the fine needle between latency
++and anonymity to boost network privacy. We grease the critical path per-slot by
++prioritizing network flows, shaping traffic, and coordinating bandwidth between
++the consensus and execution layers.
+ 
+-ethp2p is constrained by
+-[EIP-7870 (Hardware and Bandwidth Recommendations)](https://eips.ethereum.org/EIPS/eip-7870).
+-While requirements may adjust in lockstep with the evolution of bandwidth
+-distribution around the world, we are committed to keeping Ethereum universally
+-accessible everywhere. Frugality and efficiency are our best bet at ensuring
+-that everyone can run an Ethereum node while upholding censorship resistance,
+-openness, privacy, and security. That is the job of the networking layer: making
+-Ethereum a World Computer, and not just a Computer.
++ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth
++Recommendations)](https://eips.ethereum.org/EIPS/eip-7870). While requirements
++may adjust in lockstep with the evolution of bandwidth distribution around the
++world, we are committed, ++as a non-negotiable design principle,++ to keeping
++Ethereum universally accessible everywhere. Frugality and efficiency are our
++best bet at ensuring that everyone can run an Ethereum node while upholding
++censorship resistance, openness, privacy, and security. That is the job of the
++networking layer: making Ethereum a World Computer, and not just a Computer.
+ 
+ ## Layers
+ 
+@@ -90,16 +92,17 @@ sympathy.
+ 
+ 🌗 Designing.
+ 
+-QUIC (RFC 9000) is the primary transport: native stream multiplexing without
+-head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for
+-fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello
+-(ECH) hides both content and connection metadata. Congestion control defaults to
+-BBRv3, with Prague CC / L4S available for ECN-capable paths. We leverage stream
+-prioritization to favor critical-path traffic during congestion. We factor in
+-pacing and flow control signals to load balance traffic across peers more
+-intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces
+-when available. For environments where QUIC is blocked, TCP with QMux
+-(draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.
++QUIC (RFC 9000) is the primary transport: native ++and independently
++schedulable++ stream multiplexing without head-of-line blocking, 0-RTT
++resumption, and datagram support (RFC 9221) for fire-and-forget messages like
++attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and
++connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S
++available for ECN-capable paths. We leverage stream prioritization to favor
++critical-path traffic during congestion. We factor in pacing and flow control
++signals to load balance traffic across peers more intelligently. Multipath QUIC
++(RFC 9443) aggregates bandwidth across interfaces when available. For
++environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux)
++provides stream multiplexing as a degraded fallback.
+ 
+ QUIC has a censorship resistance dividend. ethp2p traffic over QUIC with TLS 1.3
+ and ECH is indistinguishable from ordinary HTTPS: same ports, same handshake,</pre></div>
+    </div>
+  </div>
+  <div class="finding">PR #2: <strong>5 lines changed</strong>, each insertion is a one-line swap. PR #3: <strong>76 lines changed</strong> across the same two hunks — insertion #2 cascades across the full paragraph. The signal (the <code style="font-size:.85em">++text++</code>) is buried in the middle of a wall of red/green lines.</div>
+</div>
+
+<!-- WORD-DIFF -->
+<div class="section">
+  <div class="section-title">git diff --word-diff=plain <span class="badge badge-best">Best terminal strategy</span></div>
+  <div class="section-desc">Renders old and new text inline within each hunk, marking changed tokens with <code style="background:#21262d;padding:1px 5px;border-radius:3px;font-family:'JetBrains Mono',monospace;font-size:.85em">[-removed-]</code> and <code style="background:#21262d;padding:1px 5px;border-radius:3px;font-family:'JetBrains Mono',monospace;font-size:.85em">{+added+}</code>. The paragraph is rendered <em>once</em> (not doubled) even when lines reflow. Note: <code style="background:#21262d;padding:1px 5px;border-radius:3px;font-family:'JetBrains Mono',monospace;font-size:.85em">++text++</code> markers appear as <code style="background:#21262d;padding:1px 5px;border-radius:3px;font-family:'JetBrains Mono',monospace;font-size:.85em">{+++text+++}</code> — three pluses — because the <code>++</code> content is wrapped inside the <code>{+…+}</code> marker.</div>
+  <div class="compare">
+    <div class="term">
+      <div class="term-bar"><div class="term-dots"><div class="term-dot dot-r"></div><div class="term-dot dot-y"></div><div class="term-dot dot-g"></div></div><span class="term-title">git diff --word-diff=plain main..word-changes</span><span class="term-label label-clean">PR #2 — clean</span></div>
+      <div class="term-body"><pre class="wdiff-hl">@@ -1,10 +1,10 @@
+# ethp2p
+
+ethp2p is a next-generation p2p networking [-stack-]{+stack, ++designed from scratch without legacy constraints,+++} purpose-built for Ethereum. Its design principles are vertical integration, mechanical sympathy, zero idle resources, privacy by default, and the conviction that in a time-critical protocol, consistent performance _is_ an essential part of correctness.
+
+ethp2p replaces generic sequential store-and-forward propagation with object-specific broadcast. For large objects like execution payloads, we adopt erasure-coded broadcast; for smaller {+++and inherently more latency-sensitive+++} objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data. We replace reactive peering with duty-aware proactive connections, full network awareness, and rapid session resumption. We leverage the full potential of QUIC standards to saturate network links and maximize Ethereum&#x27;s goodput. We thread the fine needle between latency and anonymity to boost network privacy. We grease the critical path per-slot by prioritizing network flows, shaping traffic, and coordinating bandwidth between the consensus and execution layers.
+
+ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth Recommendations)](https://eips.ethereum.org/EIPS/eip-7870). While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are [-committed-]{+committed, ++as a non-negotiable design principle,+++} to keeping Ethereum universally accessible everywhere. Frugality and efficiency are our best bet at ensuring that everyone can run an Ethereum node while upholding censorship resistance, openness, privacy, and security. That is the job of the networking layer: making Ethereum a World Computer, and not just a Computer.
+
+## Layers
+
+@@ -65,7 +65,7 @@ Each layer has a single responsibility, clear interfaces, and the ability to deg
+
+🌗 Designing.
+
+QUIC (RFC 9000) is the primary transport: native {+++and independently schedulable+++} stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S available for ECN-capable paths. We leverage stream prioritization to favor critical-path traffic during congestion. We factor in pacing and flow control signals to load balance traffic across peers more intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces when available. For environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.
+
+QUIC has a censorship resistance dividend. ethp2p traffic over QUIC with TLS 1.3 and ECH is indistinguishable from ordinary HTTPS: same ports, same handshake, same packet structure. The more our traffic looks like normal internet traffic, the harder it is to censor. This is not just a privacy feature; it is a precondition for operating Ethereum nodes in adversarial network environments.</pre></div>
+    </div>
+    <div class="term">
+      <div class="term-bar"><div class="term-dots"><div class="term-dot dot-r"></div><div class="term-dot dot-y"></div><div class="term-dot dot-g"></div></div><span class="term-title">git diff --word-diff=plain marco/spec-fmt..word-changes-on-reflow</span><span class="term-label label-noisy">PR #3 — reflow</span></div>
+      <div class="term-body"><pre class="wdiff-hl">@@ -1,29 +1,31 @@
+# ethp2p
+
+ethp2p is a next-generation p2p networking [-stack-]{+stack, ++designed from scratch+}
+{+without legacy constraints,+++} purpose-built for Ethereum. Its design principles
+are vertical integration, mechanical sympathy, zero idle resources, privacy by
+default, and the conviction that in a time-critical protocol, consistent
+performance _is_ an essential part of correctness.
+
+ethp2p replaces generic sequential store-and-forward propagation with
+object-specific broadcast. For large objects like execution payloads, we adopt
+erasure-coded broadcast; for smaller {+++and inherently more latency-sensitive+++}
+objects (e.g. attestations), we design specialized broadcast strategies that
+leverage the inherent properties of the data. We replace reactive peering with
+duty-aware proactive connections, full network awareness, and rapid session
+resumption. We leverage the full potential of QUIC standards to saturate network
+links and maximize Ethereum&#x27;s goodput. We thread the fine needle between latency
+and anonymity to boost network privacy. We grease the critical path per-slot by
+prioritizing network flows, shaping traffic, and coordinating bandwidth between
+the consensus and execution layers.
+
+ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth
+Recommendations)](https://eips.ethereum.org/EIPS/eip-7870). While requirements
+may adjust in lockstep with the evolution of bandwidth distribution around the
+world, we are [-committed-]{+committed, ++as a non-negotiable design principle,+++} to keeping
+Ethereum universally accessible everywhere. Frugality and efficiency are our
+best bet at ensuring that everyone can run an Ethereum node while upholding
+censorship resistance, openness, privacy, and security. That is the job of the
+networking layer: making Ethereum a World Computer, and not just a Computer.
+
+## Layers
+
+@@ -90,16 +92,17 @@ sympathy.
+
+🌗 Designing.
+
+QUIC (RFC 9000) is the primary transport: native {+++and independently+}
+{+schedulable+++} stream multiplexing without head-of-line blocking, 0-RTT
+resumption, and datagram support (RFC 9221) for fire-and-forget messages like
+attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and
+connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S
+available for ECN-capable paths. We leverage stream prioritization to favor
+critical-path traffic during congestion. We factor in pacing and flow control
+signals to load balance traffic across peers more intelligently. Multipath QUIC
+(RFC 9443) aggregates bandwidth across interfaces when available. For
+environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux)
+provides stream multiplexing as a degraded fallback.
+
+QUIC has a censorship resistance dividend. ethp2p traffic over QUIC with TLS 1.3
+and ECH is indistinguishable from ordinary HTTPS: same ports, same handshake,</pre></div>
+    </div>
+  </div>
+  <div class="finding">Both panels highlight the same five tokens. PR #3 still shows different line breaks in the surrounding context, but the <strong>paragraph appears once</strong> and the insertion is visually pinpointed. Significantly less fatiguing than the doubled-block line diff. The best option for terminal use.</div>
+</div>
+
+<!-- DELTA -->
+<div class="section">
+  <div class="section-title">delta <span class="badge badge-better">Intraline highlighting</span></div>
+  <div class="section-desc">delta renders intraline character-level highlighting in colour. It is still structurally line-oriented — it shows old and new blocks for each hunk. PR #2 is clean; PR #3 shows the full paragraph twice but the changed token is highlighted in colour within the line. (Truncated to first 65 diff lines for readability.)</div>
+  <div class="compare">
+    <div class="term">
+      <div class="term-bar"><div class="term-dots"><div class="term-dot dot-r"></div><div class="term-dot dot-y"></div><div class="term-dot dot-g"></div></div><span class="term-title">git diff … | delta</span><span class="term-label label-clean">PR #2 — clean</span></div>
+      <div class="delta-body"><pre style="font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.5;padding:14px 16px;white-space:pre;background:transparent">
+<span style="color: #0000aa">001-ethp2p.md</span>
+<span style="color: #0000aa">────────────────────────────────────────────────────────────────────────────────</span>
+
+<span style="color: #0000aa">───</span><span style="color: #0000aa">┐</span>
+<span style="color: #0000aa">1</span>: <span style="color: #0000aa">│</span>
+<span style="color: #0000aa">───</span><span style="color: #0000aa">┘</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  1 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  1 </span><span style="color: #0000aa">│</span><span style="color: #87d7ff"># ethp2p</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  2 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  2 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000">  3 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">ethp2p is a next-generation p2p networking stack purpose-built for Ethereum. Its design principles are vertical integration, mechanical sympathy, zero idle resources, privacy by default, and the conviction that in a time-critical protocol, consistent performance _is_ an essential part of correctness.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  3 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">ethp2p is a next-generation p2p networking stack</span><span style="color: #ffffff; background: #008700">, ++designed from scratch without legacy constraints,++</span><span style="color: #ffffff; background: #005f00"> purpose-built for Ethereum. Its design principles are vertical integration, mechanical sympathy, zero idle resources, privacy by default, and the conviction that in a time-critical protocol, consistent performance </span><span style="color: #ffaf5f; background: #005f00">_is_</span><span style="color: #ffffff; background: #005f00"> an essential part of correctness.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444">  4 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  4 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000">  5 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">ethp2p replaces generic sequential store-and-forward propagation with object-specific broadcast. For large objects like execution payloads, we adopt erasure-coded broadcast; for smaller objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data. We replace reactive peering with duty-aware proactive connections, full network awareness, and rapid session resumption. We leverage the full potential of QUIC standards to saturate network links and maximize Ethereum's goodput. We thread the fine needle between latency and anonymity to boost network privacy. We grease the critical path per-slot by prioritizing network flows, shaping traffic, and coordinating bandwidth between the consensus and execution layers.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  5 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">ethp2p replaces generic sequential store-and-forward propagation with object-specific broadcast. For large objects like execution payloads, we adopt erasure-coded broadcast; for smaller </span><span style="color: #ffffff; background: #008700">++and inherently more latency-sensitive++ </span><span style="color: #ffffff; background: #005f00">objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data. We replace reactive peering with duty-aware proac</span><span style="background: #005f00">tive connections, full network awareness, and rapid session resumption. We leverage the full potential of QUIC standards to saturate network links and maximize Ethereum's goodput. We thread the fine needle between latency and anonymity to boost network privacy. We grease the critical path per-slot by prioritizing network flows, shaping traffic, and coordinating bandwidth between the consensus and execution layers.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444">  6 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  6 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000">  7 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth Recommendations)](https://eips.ethereum.org/EIPS/eip-7870). While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are committed to keeping Ethereum universally accessible everywhere. Frugality and efficiency are our best bet at ensuring that everyone can run an Ethereum node while upholding censorship resistance, openness, privacy, and security. That is the job of the networking layer: making Ethereum a World Computer, and not just a Computer.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  7 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth Recommendations)](</span><span style="color: #af87ff; background: #005f00">https://eips.ethereum.org/EIPS/eip-7870</span><span style="color: #ffffff; background: #005f00">). While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are committed</span><span style="color: #ffffff; background: #008700">, ++as a non-negotiable design principle,++</span><span style="color: #ffffff; background: #005f00"> to keeping Ethereum universally accessible everywhere. Frugality and efficiency are our best bet at ensuring that ev</span><span style="background: #005f00">eryone can run an Ethereum node while upholding censorship resistance, openness, privacy, and security. That is the job of the networking layer: making Ethereum a World Computer, and not just a Computer.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444">  8 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  8 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  9 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  9 </span><span style="color: #0000aa">│</span><span style="color: #87d7ff">## Layers</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 10 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 10 </span><span style="color: #0000aa">│</span>
+
+<span style="color: #0000aa">─────────────────────────────────────────────────────────────────────────────────────</span><span style="color: #0000aa">┐</span>
+<span style="color: #0000aa">65</span>:<span style="color: #ffffff"> Each layer has a single responsibility, clear interfaces, and the ability to deg </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa">─────────────────────────────────────────────────────────────────────────────────────</span><span style="color: #0000aa">┘</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 65 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 65 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 66 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 66 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">🌗 Designing.</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 67 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 67 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 68 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">QUIC (RFC 9000) is the primary transport: native stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S available for ECN-capable paths. We leverage stream prioritization to favor critical-path traffic during congestion. We factor in pacing and flow control signals to load balance traffic across peers more intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces when available. For environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 68 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">QUIC (RFC 9000) is the primary transport: native </span><span style="color: #ffffff; background: #008700">++and independently schedulable++ </span><span style="color: #ffffff; background: #005f00">stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello (ECH) hides both content and connection metadata. Congestion control defaults to BBRv3, with Prague CC / L4S available for ECN-capab</span><span style="background: #005f00">le paths. We leverage stream prioritization to favor critical-path traffic during congestion. We factor in pacing and flow control signals to load balance traffic across peers more intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces when available. For environments where QUIC is blocked, TCP with QMux (draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 69 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 69 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 70 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 70 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">QUIC has a censorship resistance dividend. ethp2p traffic over QUIC with TLS 1.3 and ECH is indistinguishable from ordinary HTTPS: same ports, same handshake, same packet structure. The more our traffic looks like normal internet traffic, the harder it is to censor. This is not just a privacy feature; it is a precondition for operating Ethereum nodes in adversarial network environments.</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 71 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 71 </span><span style="color: #0000aa">│</span>
+
+<span style="color: #0000aa">────────────────────────────────────────────────────────────────────────────────────</span><span style="color: #0000aa">┐</span>
+<span style="color: #0000aa">88</span>:<span style="color: #ffffff"> Peers keep an ample view of the entire network via discv5, identifying peers by </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa">────────────────────────────────────────────────────────────────────────────────────</span><span style="color: #0000aa">┘</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 88 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 88 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 89 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 89 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">On top of this structure, it is possible to build more sophisticated routing, such as latency-sensitive or expander graph-like topologies, as well as privacy-oriented structures like relay networks and small mixnets.</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 90 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 90 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 91 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">Supernodes. The Ethereum network comprises nodes with varying resources; this happens naturally. Ethereum should keep operating even if all nodes satisfy the bare minimum EIP-7870 requirements. But it should be able to leverage excess resources opportunistically, without top-down orchestration. Nodes continuously test peer quality of service, locally deciding to promote high-performing peers or demote them when they regress. If enough nodes do this across the network, a "highway" emerges organically without deliberate configuration. Supernodes help performance, but their absence does not break the network. They are an optimization layer; the base layer is self-sufficient.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 91 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">Supernodes. The Ethereum network comprises nodes with varying resources; this happens naturally. Ethereum should keep operating even if all nodes satisfy the bare minimum EIP-7870 requirements. But it should be able to leverage excess resources opportunistically, without top-down orchestration. Nodes</span><span style="color: #ffffff; background: #008700">, ++acting entirely on local information,++</span><span style="color: #ffffff; background: #005f00"> continuously test peer quality of service, locally deci</span><span style="background: #005f00">ding to promote high-performing peers or demote them when they regress. If enough nodes do this across the network, a "highway" emerges organically without deliberate configuration. Supernodes help performance, but their absence does not break the network. They are an optimization layer; the base layer is self-sufficient.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 92 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 92 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 93 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 93 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">RTT awareness runs through peer scoring and selection. Each peer's round-trip latency is a first-class signal alongside reliability, bandwidth, and behavioral history; scores decay over time and update on events, not heartbeats. When the duty scheduler selects peers for a given role, it factors in latency: a proposer needs low-RTT peers with geographic diversity to maximize first-hop reach; an att</span>ester needs subnet peers and nearby aggregators; a sync committee member needs persistent connections with stable RTT. Diversity enforcement across regions, autonomous systems, and client implementations prevents latency optimization from collapsing the topology into a single cluster.
+<span style="color: #0000aa"></span><span style="color: #444444"> 94 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 94 </span><span style="color: #0000aa">│</span>
+</pre></div>
+    </div>
+    <div class="term">
+      <div class="term-bar"><div class="term-dots"><div class="term-dot dot-r"></div><div class="term-dot dot-y"></div><div class="term-dot dot-g"></div></div><span class="term-title">git diff … | delta</span><span class="term-label label-noisy">PR #3 — reflow noise</span></div>
+      <div class="delta-body"><pre style="font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.5;padding:14px 16px;white-space:pre;background:transparent">
+<span style="color: #0000aa">001-ethp2p.md</span>
+<span style="color: #0000aa">────────────────────────────────────────────────────────────────────────────────</span>
+
+<span style="color: #0000aa">───</span><span style="color: #0000aa">┐</span>
+<span style="color: #0000aa">1</span>: <span style="color: #0000aa">│</span>
+<span style="color: #0000aa">───</span><span style="color: #0000aa">┘</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  1 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  1 </span><span style="color: #0000aa">│</span><span style="color: #87d7ff"># ethp2p</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  2 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  2 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000">  3 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">ethp2p is a next-generation p2p networking stack</span><span style="background: #af0000"> purpose-built for Ethereum. Its</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">  4 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #af0000">design principles </span><span style="background: #5f0000">are vertical integration, mechanical sympathy, zero idle</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">  5 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #af0000">resources, privacy by </span><span style="background: #5f0000">default, and the conviction that in a time-critical</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">  6 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #af0000">protocol, consistent </span><span style="background: #5f0000">performance _is_ an essential part of correctness.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  3 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">ethp2p is a next-generation p2p networking stack</span><span style="color: #ffffff; background: #008700">, ++designed from scratch</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  4 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">without legacy constraints,++ purpose-built for Ethereum. Its design principles</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  5 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">are vertical integration, mechanical sympathy, zero idle</span><span style="color: #ffffff; background: #008700"> resources, privacy by</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  6 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">default, and the conviction that in a time-critical</span><span style="color: #ffffff; background: #008700"> protocol, consistent</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700">  7 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">performance </span><span style="color: #ffaf5f; background: #005f00">_is_</span><span style="color: #ffffff; background: #005f00"> an essential part of correctness.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444">  7 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  8 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  8 </span><span style="color: #0000aa">⋮</span><span style="color: #444444">  9 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">ethp2p replaces generic sequential store-and-forward propagation with</span>
+<span style="color: #0000aa"></span><span style="color: #444444">  9 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 10 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">object-specific broadcast. For large objects like execution payloads, we adopt</span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 10 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">erasure-coded broadcast; for smaller </span><span style="background: #af0000">objects (e.g. attestations), we design</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 11 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">specialized broadcast strategies that</span><span style="background: #af0000"> leverage the inherent properties of the</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 12 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">data. We replace reactive peering with</span><span style="background: #af0000"> duty-aware proactive connections, full</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 13 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">network awareness, and rapid session</span><span style="background: #af0000"> resumption. We leverage the full potential</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 14 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">of QUIC standards to saturate network</span><span style="background: #af0000"> links and maximize Ethereum's goodput. We</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 15 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">thread the fine needle between latency</span><span style="background: #af0000"> and anonymity to boost network privacy.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 16 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">We grease the critical path per-slot by</span><span style="background: #af0000"> prioritizing network flows, shaping</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 17 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">traffic, and coordinating bandwidth between</span><span style="background: #af0000"> the consensus and execution layers.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 11 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">erasure-coded broadcast; for smaller </span><span style="color: #ffffff; background: #008700">++and inherently more latency-sensitive++</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 12 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">objects (e.g. attestations), we design </span><span style="color: #ffffff; background: #005f00">specialized broadcast strategies that</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 13 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">leverage the inherent properties of the </span><span style="color: #ffffff; background: #005f00">data. We replace reactive peering with</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 14 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">duty-aware proactive connections, full </span><span style="color: #ffffff; background: #005f00">network awareness, and rapid session</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 15 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">resumption. We leverage the full potential </span><span style="color: #ffffff; background: #005f00">of QUIC standards to saturate network</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 16 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">links and maximize Ethereum's goodput. We </span><span style="color: #ffffff; background: #005f00">thread the fine needle between latency</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 17 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">and anonymity to boost network privacy. </span><span style="color: #ffffff; background: #005f00">We grease the critical path per-slot by</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 18 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">prioritizing network flows, shaping </span><span style="color: #ffffff; background: #005f00">traffic, and coordinating bandwidth between</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 19 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">the consensus and execution layers.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 18 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 20 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 19 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">ethp2p is constrained by</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 20 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #af0000">[EIP-7870 (Hardware and Bandwidth </span><span style="background: #5f0000">Recommendations)](https://eips.ethereum.org/EIPS/eip-7870).</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 21 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #af0000">While requirements </span><span style="background: #5f0000">may adjust in lockstep with the evolution of bandwidth</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 22 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #af0000">distribution around the </span><span style="background: #5f0000">world, we are committed to keeping</span><span style="background: #af0000"> Ethereum universally</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 23 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">accessible everywhere. Frugality and efficiency are our</span><span style="background: #af0000"> best bet at ensuring</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 24 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">that everyone can run an Ethereum node while upholding</span><span style="background: #af0000"> censorship resistance,</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 25 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">openness, privacy, and security. That is the job of the</span><span style="background: #af0000"> networking layer: making</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 26 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">Ethereum a World Computer, and not just a Computer.</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 21 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">ethp2p is constrained by</span><span style="color: #ffffff; background: #008700"> [EIP-7870 (Hardware and Bandwidth</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 22 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">Recommendations)](</span><span style="color: #af87ff; background: #005f00">https://eips.ethereum.org/EIPS/eip-7870</span><span style="color: #ffffff; background: #005f00">).</span><span style="color: #ffffff; background: #008700"> While requirements</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 23 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">may adjust in lockstep with the evolution of bandwidth</span><span style="color: #ffffff; background: #008700"> distribution around the</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 24 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #005f00">world, we are committed</span><span style="color: #ffffff; background: #008700">, ++as a non-negotiable design principle,++</span><span style="color: #ffffff; background: #005f00"> to keeping</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 25 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">Ethereum universally </span><span style="color: #ffffff; background: #005f00">accessible everywhere. Frugality and efficiency are our</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 26 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">best bet at ensuring </span><span style="color: #ffffff; background: #005f00">that everyone can run an Ethereum node while upholding</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 27 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">censorship resistance, </span><span style="color: #ffffff; background: #005f00">openness, privacy, and security. That is the job of the</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #870000">    </span><span style="color: #0000aa">⋮</span><span style="color: #008700"> 28 </span><span style="color: #0000aa">│</span><span style="color: #ffffff; background: #008700">networking layer: making </span><span style="color: #ffffff; background: #005f00">Ethereum a World Computer, and not just a Computer.</span><span style="background: #005f00"></span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 27 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 29 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 28 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 30 </span><span style="color: #0000aa">│</span><span style="color: #87d7ff">## Layers</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 29 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 31 </span><span style="color: #0000aa">│</span>
+
+<span style="color: #0000aa">──────────────</span><span style="color: #0000aa">┐</span>
+<span style="color: #0000aa">92</span>:<span style="color: #ffffff"> sympathy. </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa">──────────────</span><span style="color: #0000aa">┘</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 90 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 92 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 91 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 93 </span><span style="color: #0000aa">│</span><span style="color: #ffffff">🌗 Designing.</span>
+<span style="color: #0000aa"></span><span style="color: #444444"> 92 </span><span style="color: #0000aa">⋮</span><span style="color: #444444"> 94 </span><span style="color: #0000aa">│</span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 93 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">QUIC (RFC 9000) is the primary transport: native stream multiplexing without</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 94 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 95 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">fire-and-forget messages like attestations. TLS 1.3 with Encrypted Client Hello</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 96 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">(ECH) hides both content and connection metadata. Congestion control defaults to</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 97 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">BBRv3, with Prague CC / L4S available for ECN-capable paths. We leverage stream</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 98 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">prioritization to favor critical-path traffic during congestion. We factor in</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 99 </span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">pacing and flow control signals to load balance traffic across peers more</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 100</span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">intelligently. Multipath QUIC (RFC 9443) aggregates bandwidth across interfaces</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 101</span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">when available. For environments where QUIC is blocked, TCP with QMux</span><span style="background: #5f0000"></span>
+<span style="color: #0000aa"></span><span style="color: #870000"> 102</span><span style="color: #0000aa">⋮</span><span style="color: #008700">    </span><span style="color: #0000aa">│</span><span style="background: #5f0000">(draft-opik-quic-qmux) provides stream multiplexing as a degraded fallback.</span><span style="background: #5f0000"></span>
+</pre></div>
+    </div>
+  </div>
+  <div class="finding">delta's intraline highlighting correctly identifies the changed token in both PR #2 and PR #3. However in PR #3 the reviewer must still scroll through the full doubled paragraph block to confirm nothing else changed. <strong>delta + --word-diff-regex</strong> narrows highlight regions to word boundaries but doesn't change the block structure.</div>
+</div>
+
+<!-- SUMMARY -->
+<div class="section">
+  <div class="section-title">Summary</div>
+  <div class="section-desc">GitHub uses Myers line diffs with character-level intraline highlighting — equivalent to delta's default behaviour. The GitHub implications are noted in the last column.</div>
+  <table style="margin-top:16px">
+    <thead>
+      <tr>
+        <th>Strategy</th>
+        <th>PR #2 (long-line)</th>
+        <th>PR #3 (reflowed)</th>
+        <th>Sees through reflow?</th>
+        <th>GitHub equivalent</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="td-strategy">git diff (Myers)</td>
+        <td><span class="pill pill-green">Clean — 5 lines</span></td>
+        <td><span class="pill pill-red">76 lines — full paragraph doubled</span></td>
+        <td><span class="pill pill-red">No</span></td>
+        <td>This is GitHub's default</td>
+      </tr>
+      <tr>
+        <td class="td-strategy">--diff-algorithm=patience</td>
+        <td><span class="pill pill-green">Clean — 5 lines</span></td>
+        <td><span class="pill pill-red">Identical to Myers</span></td>
+        <td><span class="pill pill-red">No</span></td>
+        <td>Not configurable on GitHub</td>
+      </tr>
+      <tr>
+        <td class="td-strategy">--diff-algorithm=histogram</td>
+        <td><span class="pill pill-green">Clean — 5 lines</span></td>
+        <td><span class="pill pill-red">Identical to Myers</span></td>
+        <td><span class="pill pill-red">No</span></td>
+        <td>Not configurable on GitHub</td>
+      </tr>
+      <tr>
+        <td class="td-strategy">--word-diff=plain</td>
+        <td><span class="pill pill-green">Clean — 5 inline tokens</span></td>
+        <td><span class="pill pill-yellow">Good — paragraph once, token marked</span></td>
+        <td><span class="pill pill-yellow">Partially</span></td>
+        <td>Not available on GitHub</td>
+      </tr>
+      <tr>
+        <td class="td-strategy">delta (default)</td>
+        <td><span class="pill pill-green">Clean — intraline highlight</span></td>
+        <td><span class="pill pill-yellow">Fair — block doubled, token coloured</span></td>
+        <td><span class="pill pill-red">No</span></td>
+        <td>GitHub uses similar intraline HL</td>
+      </tr>
+      <tr>
+        <td class="td-strategy">delta --word-diff-regex</td>
+        <td><span class="pill pill-green">Clean — word-level highlight</span></td>
+        <td><span class="pill pill-yellow">Fair — block doubled, better highlight</span></td>
+        <td><span class="pill pill-red">No</span></td>
+        <td>Not available on GitHub</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="finding" style="margin-top:20px">
+    <strong>Bottom line:</strong> No strategy is fully immune to reflow noise — all show the changed line boundaries in context. The difference is whether the changed token is surfaced clearly (<code style="font-size:.85em">--word-diff</code>) or buried in doubled paragraph blocks (everything else). The argument for keeping prose in long lines is simple: <strong>every tool in this table handles PR #2 well. None handles PR #3 as well as PR #2.</strong>
+  </div>
+</div>
+
+</div><!-- .page -->
+
+<script>
+// Diff line highlighter
+document.querySelectorAll('.diff-hl').forEach(pre => {
+  const lines = pre.innerHTML.split('
+');
+  pre.innerHTML = lines.map(line => {
+    const raw = line.replace(/<[^>]+>/g, ''); // strip any existing tags
+    if (raw.startsWith('@@')) return `<span class="dl-hunk">${line}</span>`;
+    if (raw.startsWith('+') && !raw.startsWith('+++')) return `<span class="dl-add">${line}</span>`;
+    if (raw.startsWith('-') && !raw.startsWith('---')) return `<span class="dl-del">${line}</span>`;
+    return `<span class="dl-ctx">${line}</span>`;
+  }).join('
+');
+});
+
+// word-diff highlighter: colour {+...+} and [-...-] and @@ lines
+document.querySelectorAll('.wdiff-hl').forEach(pre => {
+  let h = pre.innerHTML;
+  // hunk headers
+  h = h.replace(/(@@[^@
+]*@@)/g, '<span class="dl-hunk">$1</span>');
+  // added tokens {+...+} — note {+++ shows up for ++ content
+  h = h.replace(/(\{\+\+\+[^}]+\+\+\+\})/g, '<span style="background:#0d2618;color:#3fb950;border-radius:2px">$1</span>');
+  h = h.replace(/(\{\+[^}]+\+\})/g, '<span style="background:#0d2618;color:#3fb950;border-radius:2px">$1</span>');
+  // removed tokens [-...-]
+  h = h.replace(/(\[-[^\]]*-\])/g, '<span style="background:#2d1014;color:#f85149;border-radius:2px">$1</span>');
+  pre.innerHTML = h;
+});
+</script>
+</body>
+</html>
