@@ -1,18 +1,18 @@
 # ethp2p
 
-ethp2p is a next-generation p2p networking stack purpose-built for Ethereum.
+ethp2p is a next-generation p2p networking stack, ++designed from scratch without legacy constraints,++ purpose-built for Ethereum.
 Its design principles are vertical integration, mechanical sympathy, zero idle resources, privacy by default, and the conviction that in a time-critical protocol, consistent performance _is_ an essential part of correctness.
 
 ethp2p replaces generic sequential store-and-forward propagation with object-specific broadcast.
 For large objects like execution payloads, we adopt erasure-coded broadcast;
-for smaller objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data.
+for smaller ++and inherently more latency-sensitive++ objects (e.g. attestations), we design specialized broadcast strategies that leverage the inherent properties of the data.
 We replace reactive peering with duty-aware proactive connections, full network awareness, and rapid session resumption.
 We leverage the full potential of QUIC standards to saturate network links and maximize Ethereum's goodput.
 We thread the fine needle between latency and anonymity to boost network privacy.
 We grease the critical path per-slot by prioritizing network flows, shaping traffic, and coordinating bandwidth between the consensus and execution layers.
 
 ethp2p is constrained by [EIP-7870 (Hardware and Bandwidth Recommendations)](https://eips.ethereum.org/EIPS/eip-7870).
-While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are committed to keeping Ethereum universally accessible everywhere.
+While requirements may adjust in lockstep with the evolution of bandwidth distribution around the world, we are committed, ++as a non-negotiable design principle,++ to keeping Ethereum universally accessible everywhere.
 Frugality and efficiency are our best bet at ensuring that everyone can run an Ethereum node while upholding censorship resistance, openness, privacy, and security.
 That is the job of the networking layer: making Ethereum a World Computer, and not just a Computer.
 
@@ -78,7 +78,7 @@ There is no plug'n'play modularity: each layer's design deliberately compounds w
 
 🌗 Designing.
 
-QUIC (RFC 9000) is the primary transport: native stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations.
+QUIC (RFC 9000) is the primary transport: native ++and independently schedulable++ stream multiplexing without head-of-line blocking, 0-RTT resumption, and datagram support (RFC 9221) for fire-and-forget messages like attestations.
 TLS 1.3 with Encrypted Client Hello (ECH) hides both content and connection metadata.
 Congestion control defaults to BBRv3, with Prague CC / L4S available for ECN-capable paths.
 We leverage stream prioritization to favor critical-path traffic during congestion.
@@ -127,7 +127,7 @@ The Ethereum network comprises nodes with varying resources;
 this happens naturally.
 Ethereum should keep operating even if all nodes satisfy the bare minimum EIP-7870 requirements.
 But it should be able to leverage excess resources opportunistically, without top-down orchestration.
-Nodes continuously test peer quality of service, locally deciding to promote high-performing peers or demote them when they regress.
+Nodes, ++acting entirely on local information,++ continuously test peer quality of service, locally deciding to promote high-performing peers or demote them when they regress.
 If enough nodes do this across the network, a "highway" emerges organically without deliberate configuration.
 Supernodes help performance, but their absence does not break the network.
 They are an optimization layer;
